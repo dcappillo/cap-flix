@@ -6,7 +6,7 @@ Tunes: **Jellyfin** on the PC plays the part Navidrome plays for music,
 **libVLC** (VLC's engine) doing the playback.
 
 ```
-F:\Movies, F:\TV  ──>  Jellyfin on "derek" (port 8096)  ──Tailscale──>  Cap Flix on the phone
+F:\Movies, F:\TV  ──>  Jellyfin on your PC (port 8096)  ──Tailscale──>  Cap Flix on the phone
                        matching, artwork, progress,                    browse, play anything VLC plays,
                        4K -> phone-size conversion on the RTX 3070     resume, next episode, PiP
 ```
@@ -89,7 +89,7 @@ Claude. This version was written without a compiler.
 ## Step 4: Sign in
 
 - Turn Tailscale on.
-- Server: `http://derek:8096`, or the PC's `100.x.x.x` Tailscale address with `:8096`.
+- Server: `http://jellyfin:8096`, or the PC's `100.x.x.x` Tailscale address with `:8096`.
 - Username and password: the Jellyfin account from Step 2.
 
 ---

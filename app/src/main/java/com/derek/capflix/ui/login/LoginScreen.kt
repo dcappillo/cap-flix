@@ -47,7 +47,7 @@ import kotlinx.coroutines.launch
 fun LoginScreen(onSignedIn: () -> Unit) {
     val session = CapFlixApp.session
     val api = CapFlixApp.api
-    var server by remember { mutableStateOf(session.server.ifBlank { "http://derek:8096" }) }
+    var server by remember { mutableStateOf(session.server.ifBlank { "http://jellyfin:8096" }) }
     var user by remember { mutableStateOf(session.userName) }
     var pass by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -57,7 +57,7 @@ fun LoginScreen(onSignedIn: () -> Unit) {
     fun submit() {
         val url = Session.normalize(server)
         if (!Session.isSafeServer(url)) {
-            error = "Use your Tailscale address (http://derek:8096 or 100.x.x.x:8096) or an https address."
+            error = "Use your Tailscale address or an https address."
             return
         }
         busy = true; error = null
@@ -93,7 +93,7 @@ fun LoginScreen(onSignedIn: () -> Unit) {
             focusedBorderColor = Bolt, focusedLabelColor = Bolt, cursorColor = Bolt,
         )
         OutlinedTextField(server, { server = it }, label = { Text("Server") }, singleLine = true, colors = colors,
-            placeholder = { Text("http://derek:8096") },
+            placeholder = { Text("http://jellyfin:8096") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.fillMaxWidth())
         Spacer(Modifier.height(12.dp))
         OutlinedTextField(user, { user = it }, label = { Text("Username") }, singleLine = true, colors = colors,
