@@ -1,149 +1,170 @@
 # Cap Flix
 
-Derek's own Netflix for the movies and shows on his PC. The same setup as Cap
-Tunes: **Jellyfin** on the PC plays the part Navidrome plays for music,
-**Tailscale** keeps it private, and this Android app is the front end, with
-**libVLC** (VLC's engine) doing the playback.
+Cap Flix is an Android app that plays the movies and TV shows on your own computer. It signs in to a [Jellyfin](https://jellyfin.org/) server that you run, reaches it over [Tailscale](https://tailscale.com/), and plays video with libVLC, the engine inside VLC.
+
+Version 1.0.1. Built with Kotlin and Jetpack Compose.
+
+## How it works
 
 ```
-F:\Movies, F:\TV  ──>  Jellyfin on your PC (port 8096)  ──Tailscale──>  Cap Flix on the phone
-                       matching, artwork, progress,                    browse, play anything VLC plays,
-                       4K -> phone-size conversion on the RTX 3070     resume, next episode, PiP
+Movies and TV folders ──> Jellyfin on your PC ──Tailscale──> Cap Flix on your phone
+                          matches titles, finds artwork,      browses, plays, resumes,
+                          tracks progress, converts video     picture-in-picture
 ```
 
----
+| Part | What it does |
+| --- | --- |
+| Jellyfin server | Reads your folders, matches files to titles, downloads artwork, tracks watch progress, and converts video when a file is too large to stream. |
+| Tailscale | Connects your phone to your PC over an encrypted private network, so you never open a port on your router. |
+| Cap Flix | Shows your library, plays video with libVLC, and reports progress back to Jellyfin. |
 
-## Step 1: Clean up the library (once)
+## Requirements
 
-Use `Documents\CapFlix\organizer`. Its README has the steps. Run `1_PLAN.bat`, read
-the report, then run `2_APPLY.bat`. Do this **before** adding the folders to Jellyfin,
-so Jellyfin only ever sees the clean names.
+- A computer that runs Jellyfin and stays on while you watch. The setup steps below use Windows.
+- Tailscale on the computer and on the phone, signed in to the same account.
+- An Android phone with Android 8.0 (API 26) or newer and a 64-bit ARM processor (`arm64-v8a`). The build includes only that processor type to keep the APK small.
+- To build the app: Android Studio with JDK 21.
+- Optional: an NVIDIA graphics card, for faster video conversion.
 
-## Step 2: Install Jellyfin on the PC
+## Set up Jellyfin
 
-1. Download the Windows installer from **jellyfin.org/downloads/windows** (the stable
-   release, not "unstable"). If Windows Smart App Control blocks it, make sure the file
-   came from jellyfin.org or GitHub, then allow it.
-2. Choose **Basic Install**. It starts with Windows, like Navidrome does.
-3. Open **http://localhost:8096**. The setup wizard runs:
-   - Language: English.
-   - User: `derek` with a **strong password**. This is what the app signs in with.
-   - **Add Media Library**
-     - Content type **Movies**, display name `Movies`, folder `F:\Movies`.
-       Under *Movie options*, turn on **Automatically add to collection**.
-       This gives you the Alien, Star Wars, and Fast & Furious collection rows.
-     - Content type **Shows**, display name `TV Shows`, folder `F:\TV`.
-     - Language **English**, country **United States**, for both.
-   - Remote access: keep **Allow remote connections** on (Tailscale counts as remote).
-     Leave automatic port mapping **off**. You never open a port on the router.
-4. The first scan takes a while with a library this size. Let it run.
+### 1. Name your files the way Jellyfin expects
 
-### Use the graphics card (RTX 3070)
+Jellyfin matches titles by file and folder name. Rename files before you add the folders so that it only ever sees clean names. Follow the Jellyfin guides for [movies](https://jellyfin.org/docs/general/server/media/movies/) and [shows](https://jellyfin.org/docs/general/server/media/shows/).
 
-**Dashboard → Playback → Transcoding**
-- Hardware acceleration: **NVIDIA NVENC**
-- Enable hardware decoding for: H264, HEVC, MPEG2, VC1, VP8, VP9, **HEVC 10bit**,
-  **VP9 10bit**, **AV1**. The 30-series decodes all of these.
-- Turn on **Enable hardware encoding**.
-- Turn on **Allow encoding in HEVC format**. Phones play HEVC, and it needs about half
-  the data of H.264.
-- Turn on **Enable tone mapping**. This is what turns HDR and Dolby Vision into normal
-  colors when a file has to be converted.
-- Save. Jellyfin uses one GPU, so the 3070 alone is plenty. Reinstalling the 3080 is
-  optional.
+### 2. Install Jellyfin
 
-### Let the phone in (Windows Firewall)
+1. Download the Windows installer from [jellyfin.org/downloads/windows](https://jellyfin.org/downloads/windows). Use the stable release. If Windows Smart App Control blocks the installer, confirm that it came from jellyfin.org or GitHub, then allow it.
+2. Choose **Basic Install**. Jellyfin then starts with Windows.
+3. Open `http://localhost:8096`. The setup wizard starts.
 
-Open PowerShell **as administrator** and run:
+### 3. Run the setup wizard
+
+1. Set the language to English.
+2. Create a user with a strong password. Cap Flix signs in with this account.
+3. Select **Add Media Library** for each folder:
+   - Content type **Movies**, display name `Movies`, and your movies folder. Under **Movie options**, turn on **Automatically add to collection** to group series such as Alien or Star Wars.
+   - Content type **Shows**, display name `TV Shows`, and your TV folder.
+   - Set language to English and country to United States for both libraries.
+4. On the remote access page, keep **Allow remote connections** on, because Tailscale connections count as remote. Leave automatic port mapping **off**.
+5. Let the first library scan finish. A large library takes a while.
+
+To check your work, open `http://localhost:8096` and confirm that titles appear with artwork.
+
+### 4. Turn on hardware conversion (optional)
+
+Jellyfin converts a video when the original is too large for the connection. An NVIDIA card does this much faster than the processor.
+
+In **Dashboard > Playback > Transcoding**:
+
+1. Set **Hardware acceleration** to **NVIDIA NVENC**.
+2. Turn on hardware decoding for H264, HEVC, MPEG2, VC1, VP8, VP9, HEVC 10bit, VP9 10bit and AV1. The RTX 30 series supports all of these.
+3. Turn on **Enable hardware encoding**.
+4. Turn on **Allow encoding in HEVC format**. Phones play HEVC, and it needs about half the data of H.264.
+5. Turn on **Enable tone mapping**. It converts HDR and Dolby Vision to normal colors when a file has to be converted.
+6. Save.
+
+### 5. Allow your phone through the Windows firewall
+
+Open PowerShell as administrator and run:
 
 ```powershell
 New-NetFirewallRule -DisplayName "Jellyfin (Tailscale + home)" -Direction Inbound -Protocol TCP -LocalPort 8096 -RemoteAddress 100.64.0.0/10,LocalSubnet -Action Allow
 ```
 
-This rule only lets in your Tailscale devices and your home network.
+The rule accepts connections to port 8096 only from Tailscale addresses (`100.64.0.0/10`) and your home network (`LocalSubnet`).
 
-### Optional: Skip Intro
+### 6. Add the Intro Skipper plugin (optional)
 
-Dashboard → Plugins → **Repositories** → add `https://intro-skipper.org/manifest.json`.
-Then go to **Catalog**, install **Intro Skipper**, and restart Jellyfin. It scans your
-episodes in the background. When it's done, Cap Flix shows a **Skip Intro** button,
-and the "Up next" card waits until the credits actually start.
+With the plugin installed, Cap Flix shows a **Skip Intro** button, and the "Up next" card waits until the credits start.
 
-### Optional: thumbnails while scrubbing
-Library settings → **Trickplay** → enable image extraction. Not used by Cap Flix 1.0 yet.
+1. In Jellyfin, open **Dashboard > Plugins > Repositories** and add `https://intro-skipper.org/manifest.json`.
+2. Open **Catalog**, install **Intro Skipper**, and restart Jellyfin.
+3. Wait while it scans your episodes in the background.
 
-## Step 3: Build the app
+## Build and install the app
 
-1. In Android Studio: **File → Open** and pick `Documents\CapFlix\CapFlixApp`.
-2. Let Gradle sync. It uses the same versions as Cap Tunes (AGP 8.11.1, Kotlin 2.2.0,
-   Gradle JDK 21), so most of it is already downloaded. If Studio offers to upgrade AGP
-   or Kotlin, saying yes is fine.
-3. **Build → Build App Bundle(s) / APK(s) → Build APK(s)**, then copy
-   `app\build\outputs\apk\debug\app-debug.apk` to the phone and install it.
-   Or plug the phone in and press **Run**.
-4. The APK only includes 64-bit ARM, which every phone from the last several years uses.
+1. In Android Studio, select **File > Open** and choose this folder. Let Gradle sync. The project uses Android Gradle Plugin 8.11.1, Kotlin 2.2.0, and Gradle JDK 21.
+2. Select **Build > Build App Bundle(s) / APK(s) > Build APK(s)**. The APK is at `app/build/outputs/apk/debug/app-debug.apk`.
+3. Copy the APK to your phone and install it. Or connect the phone and select **Run**.
 
-If the build shows red errors, copy the text from the Build panel and send it to
-Claude. This version was written without a compiler.
+## Sign in
 
-## Step 4: Sign in
+1. Turn Tailscale on, on the phone.
+2. Open Cap Flix and enter your server address:
+   - Your PC's Tailscale name, for example `http://my-pc:8096`.
+   - Or its Tailscale address, for example `http://100.x.x.x:8096`.
+3. Enter the Jellyfin username and password from the setup wizard.
 
-- Turn Tailscale on.
-- Server: `http://jellyfin:8096`, or the PC's `100.x.x.x` Tailscale address with `:8096`.
-- Username and password: the Jellyfin account from Step 2.
+If you leave out the port, Cap Flix uses `8096` for `http` addresses.
 
----
+Plain `http` is accepted only on private networks: Tailscale (`100.64.0.0/10`, `*.ts.net`, or a machine name with no dot), your home network (`10.x.x.x`, `172.16.x.x` to `172.31.x.x`, `192.168.x.x`), and this phone. Any other address must use `https`. The app stores a sign-in token and never your password.
 
-## What's in 1.0
+## Features
 
-**Browsing**
-- Home with a billboard (logo art, Play, My List, Info), Continue Watching with progress
-  bars, Next Up, Recently Added, My List, "Because You Watched…", Top Rated Not Yet
-  Seen, Collections, and rotating genre rows.
-- Home / Movies / TV Shows switch at the top. See-all grids with sorting (recently added,
-  A–Z, newest, top rated, surprise me).
-- Title pages: backdrop, logo, rating, year, runtime, and badges (4K, HDR, Dolby Vision,
-  5.1, Atmos). Also overview, cast, director, My List, Watched, and More Like This.
-- Shows: season picker, episode list with stills, progress, and watched checks. Play
-  starts the right episode (next up or resume).
-- Movies kept in two versions (for example Alien's Director's Cut and Theatrical) get a
-  **Version** picker.
-- Search as you type, plus a genre directory.
+### Browse
 
-**Playback (libVLC, the same engine as VLC)**
-- Plays MKV, MP4, AVI, WMV, HEVC 10-bit, AV1, DTS, TrueHD/Atmos, and ASS, PGS and SRT
-  subtitles: everything VLC plays.
-- **Auto quality.** On Wi-Fi, the original file streams byte for byte. On mobile data,
-  the RTX card shrinks it to 8 Mbps HEVC. You can change it per video or in Settings
-  (Original, 40, 20, 10, 8, 4, or 2 Mbps).
-- **Dolby Vision fix.** Some 4K files (Ahsoka, for one) are Dolby Vision Profile 5. Those
-  show purple and green on phones without Dolby Vision, under any player. Cap Flix
-  detects this and has the server convert them to normal color.
-- If the original file won't stream, the app falls back to a converted stream.
-- **Audio and Subtitles** panel. English audio is chosen automatically, which fixes the
-  ITA/ENG releases that default to Italian. Subtitles default to "foreign-language parts
-  only". Japanese audio for anime with English subtitles is one setting. Picture-based
-  subtitles (PGS) can be burned in when converting.
-- Resume where you left off. Progress syncs to Jellyfin every 10 seconds, so the PC and
-  the phone stay in step.
-- Skip Intro (with the plugin), an **Up Next** card with a 10-second countdown over the
-  credits, and "Watch Credits".
-- Double-tap the left or right side to jump 10 seconds back or forward. Drag up or down
-  on the left for brightness and on the right for volume.
-- Fit / Fill / Crop zoom, speeds from 0.75x to 2x, and picture-in-picture (press Home
-  while a video plays).
+- Home screen with a billboard (logo art, Play, My List, Info), Continue Watching with progress bars, Next Up, Recently Added, My List, "Because You Watched", Top Rated Not Yet Seen, Collections, and rotating genre rows.
+- Home, Movies and TV Shows tabs. Full-list grids sort by recently added, A to Z, newest, top rated, or random.
+- Title pages with a backdrop, logo, rating, year, runtime, format badges (4K, HDR, Dolby Vision, 5.1, Atmos), overview, cast, director, My List, Watched, and More Like This.
+- For shows, a season picker and an episode list with stills, progress and watched marks. **Play** starts the right episode: the next one or the one in progress.
+- A **Version** picker for movies that you keep in more than one cut, such as a director's cut and a theatrical cut.
+- Search as you type, and a genre directory.
 
-## Ideas for later
-- TV app (Google TV / Fire TV) with a remote-friendly interface.
-- Profiles ("Who's watching?"). The same idea works in Cap Tunes.
-- Downloads for offline viewing, trickplay thumbnails, Chromecast.
-- A "Cap Flix Wrapped" year in review, built from Jellyfin's play history.
+### Play
 
-## Files
-- `data/` talks to Jellyfin (`Jellyfin.kt`), the data models, and the saved sign-in and
-  settings (`Session.kt`).
-- `player/` contains `PlayerController` (direct vs converted playback, tracks, reporting,
-  next episode), `PlayerScreen` (the controls), and `PlayerActivity` (full screen and PiP).
-- `ui/` holds the screens: home, detail, browse, search, settings, and login.
-- The Bungee wordmark font is bundled under the SIL Open Font License, the same as in
-  Cap Tunes.
+- Plays what VLC plays: MKV, MP4, AVI, WMV, HEVC 10-bit and AV1 video, DTS and TrueHD/Atmos audio, and ASS, PGS and SRT subtitles.
+- Resumes where you stopped. Progress syncs to Jellyfin every 10 seconds, so the PC and phone agree.
+- **Audio and Subtitles** panel. English audio is chosen automatically, which fixes releases that default to another language. Subtitles default to foreign-language parts only. Picture-based subtitles (PGS) can be burned in when a video is converted.
+- **Skip Intro** (with the plugin), an **Up Next** card with a 10-second countdown over the credits, and **Watch Credits**.
+- Double-tap the left or right side to jump 10 seconds back or forward. Drag up or down on the left side for brightness and on the right side for volume.
+- Fit, Fill and Crop zoom, speeds from 0.75x to 2x, and picture-in-picture (press Home while a video plays).
+
+### Streaming quality
+
+The default setting is **Auto**. You can change it for all videos in **Settings**, or for one video from the player.
+
+| Setting | Behavior |
+| --- | --- |
+| Auto | Streams the original file on unmetered Wi-Fi, and converts to 8 Mbps on mobile data or any metered connection. |
+| Original file, always | Never converts. |
+| 40 Mbps (4K) | Converts to this limit. |
+| 20 Mbps (1080p, best) | Converts to this limit. |
+| 10 Mbps (1080p) | Converts to this limit. |
+| 8 Mbps | Converts to this limit. |
+| 4 Mbps (720p) | Converts to this limit. |
+| 2 Mbps (data saver) | Converts to this limit. |
+
+If the original file will not stream, the app falls back to a converted stream.
+
+## Troubleshooting
+
+| What you see | Likely cause | What to do |
+| --- | --- | --- |
+| "Use your Tailscale address or an https address." | The address is a plain `http` address outside a private network. | Use your PC's Tailscale name or address, or an `https` address. |
+| "Can't reach (address). Is Tailscale on and Jellyfin running on the PC?" | Tailscale is off on the phone or PC, Jellyfin is stopped, or the firewall blocks port 8096. | Turn Tailscale on for both devices. Confirm that the Jellyfin service is running. Check the firewall rule in step 5 of the Jellyfin setup. |
+| "Wrong username or password." | Jellyfin rejected the sign-in. | Use the account from the setup wizard. |
+| "Jellyfin answered with error (number)." | Jellyfin returned an error other than a sign-in failure. | Open Jellyfin on the PC and check its logs under **Dashboard**. |
+| Purple and green picture in some 4K videos | The file is Dolby Vision Profile 5, which phones without Dolby Vision cannot show correctly in any player. | Cap Flix detects these files and asks the server to convert them. This needs working transcoding, so check step 4 of the Jellyfin setup. |
+| No **Skip Intro** button | The Intro Skipper plugin is missing or has not finished scanning. | Complete step 6 of the Jellyfin setup and wait for the scan. |
+
+## Planned
+
+- A TV app for Google TV and Fire TV, with a remote-friendly interface.
+- Profiles ("Who's watching?").
+- Downloads for offline viewing, thumbnails while scrubbing, and Chromecast.
+- A yearly "Wrapped" summary built from Jellyfin's play history.
+
+## Project layout
+
+```
+app/src/main/java/com/derek/capflix/
+  data/      Jellyfin API client, data models, saved sign-in and settings
+  player/    PlayerController (original or converted playback, tracks, progress reports, next episode),
+             PlayerScreen (controls), PlayerActivity (full screen and picture-in-picture)
+  ui/        Screens: home, detail, browse, search, settings, login
+```
+
+## Credits
+
+The Bungee wordmark font is bundled under the SIL Open Font License, as in Cap Tunes.
