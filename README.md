@@ -26,6 +26,10 @@ Movies and TV folders ──> Jellyfin on your PC ──Tailscale──> Cap Fli
 - To build the app: Android Studio with JDK 21.
 - Optional: an NVIDIA graphics card, for faster video conversion.
 
+## Quick start
+
+New to this? [Get started with Cap Flix](docs/getting-started.md) walks through the whole setup, from Tailscale to your first movie.
+
 ## Set up Jellyfin
 
 ### 1. Name your files the way Jellyfin expects
