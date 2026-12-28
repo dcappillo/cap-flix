@@ -1,6 +1,8 @@
 package com.derek.capflix
 
 import android.app.Application
+import android.net.ConnectivityManager
+import android.net.Network
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
@@ -11,6 +13,7 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import com.derek.capflix.data.Jellyfin
 import com.derek.capflix.data.Session
+import com.derek.capflix.data.downloads.Downloads
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -26,6 +29,17 @@ class CapFlixApp : Application(), SingletonImageLoader.Factory {
         instance = this
         session = Session(this)
         api = Jellyfin(session)
+        Downloads.init(this)
+        // Whenever there's a connection (right away at launch, and each time one comes back):
+        // pick up queued downloads where they stopped, and send Jellyfin offline watch progress.
+        runCatching {
+            getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    Downloads.resume()
+                    Downloads.syncPending()
+                }
+            })
+        }
     }
 
     // Posters load through the same signed-in client, and are cached on disk

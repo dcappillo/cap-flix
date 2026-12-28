@@ -61,6 +61,16 @@ class Session(context: Context) {
         get() = prefs.getBoolean("autoSkipIntro", false)
         set(v) = prefs.edit().putBoolean("autoSkipIntro", v).apply()
 
+    /** Downloads wait for Wi-Fi unless this is turned off. */
+    var wifiOnlyDownloads: Boolean
+        get() = prefs.getBoolean("wifiOnlyDownloads", true)
+        set(v) = prefs.edit().putBoolean("wifiOnlyDownloads", v).apply()
+
+    /** The size picked last time, offered first next time. */
+    var downloadQuality: String
+        get() = prefs.getString("downloadQuality", "Original") ?: "Original"
+        set(v) = prefs.edit().putString("downloadQuality", v).apply()
+
     fun authHeader(): String {
         val base = "MediaBrowser Client=\"Cap Flix\", Device=\"${deviceName.replace("\"", "")}\", " +
             "DeviceId=\"$deviceId\", Version=\"1.0\""

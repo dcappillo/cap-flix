@@ -15,8 +15,8 @@ android {
         applicationId = "com.derek.capflix"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.0.1"
+        versionCode = 3
+        versionName = "1.1.0"
         // VLC ships native code for every phone type; keep only modern 64-bit
         // phones so the APK stays small.
         ndk { abiFilters += listOf("arm64-v8a") }
@@ -67,10 +67,16 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("com.squareup.okhttp3:okhttp:4.12.1")
+    // Downloads run in the background and survive the app closing or the phone restarting.
+    implementation("androidx.work:work-runtime-ktx:2.10.1")
 
     implementation("io.coil-kt.coil3:coil-compose:3.3.0")
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.3.0")
 
     // The VLC engine: plays every container, codec and subtitle format VLC does.
     implementation("org.videolan.android:libvlc-all:3.7.6")
+
+    // Unit tests for the download logic: gradlew test
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.jetbrains.kotlin:kotlin-test-junit:2.2.0")
 }

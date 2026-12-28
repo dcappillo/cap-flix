@@ -226,8 +226,63 @@ class Jellyfin(private val session: Session) {
     fun subtitleUrl(itemId: String, mediaSourceId: String, index: Int, format: String = "srt"): String =
         url("/Videos/$itemId/$mediaSourceId/Subtitles/$index/0/Stream.$format", "ApiKey" to session.token).toString()
 
-    suspend fun stopTranscode(playSessionId: String) = runCatching {
-        send("DELETE", url("/Videos/ActiveEncodings", "deviceId" to session.deviceId, "playSessionId" to playSessionId))
+    suspend fun stopTranscode(playSessionId: String, deviceId: String = session.deviceId) = runCatching {
+        send("DELETE", url("/Videos/ActiveEncodings", "deviceId" to deviceId, "playSessionId" to playSessionId))
+    }
+
+    // ---- downloads -------------------------------------------------------------
+
+    /**
+     * Downloads ask Jellyfin for their conversions under their own device ID,
+     * so a download running in the background never cuts off what you're
+     * watching (Jellyfin stops older conversions for the same device).
+     */
+    val downloadDeviceId: String get() = session.deviceId + "-dl"
+
+    /**
+     * A smaller copy for downloading: Jellyfin converts to HLS on the RTX card
+     * and the phone saves the pieces one after another into one file. One audio
+     * track (the one you picked), stereo AAC, no subtitles burned in (text
+     * subtitles are saved as separate files).
+     */
+    fun downloadHlsUrl(
+        itemId: String, mediaSourceId: String, playSessionId: String,
+        maxWidth: Int, videoBitrate: Long, audioStreamIndex: Int?,
+    ): String = url(
+        "/Videos/$itemId/master.m3u8",
+        "MediaSourceId" to mediaSourceId,
+        "DeviceId" to downloadDeviceId,
+        "PlaySessionId" to playSessionId,
+        "ApiKey" to session.token,
+        "VideoCodec" to "hevc,h264",
+        "AudioCodec" to "aac",
+        "TranscodingMaxAudioChannels" to 2,
+        "MaxStreamingBitrate" to videoBitrate + 192_000L,
+        "VideoBitrate" to videoBitrate,
+        "AudioBitrate" to 192_000L,
+        "MaxWidth" to maxWidth,
+        "SegmentContainer" to "ts",
+        "BreakOnNonKeyFrames" to true,
+        "AudioStreamIndex" to audioStreamIndex,
+        "EnableAutoStreamCopy" to true,
+        "AllowVideoStreamCopy" to true,
+        "AllowAudioStreamCopy" to false,
+    ).toString()
+
+    /** Plain text from the server (playlists). */
+    suspend fun fetchText(address: String): String = get(address.toHttpUrl())
+
+    /**
+     * Tell Jellyfin where you stopped in something you watched on the phone
+     * with no connection, so Continue Watching is right everywhere.
+     */
+    suspend fun updateUserData(itemId: String, positionTicks: Long, played: Boolean, lastPlayedIso: String) {
+        val body = buildJsonObject {
+            put("PlaybackPositionTicks", positionTicks)
+            put("Played", played)
+            put("LastPlayedDate", lastPlayedIso)
+        }.toString()
+        send("POST", url("/UserItems/$itemId/UserData", "userId" to uid), body)
     }
 
     // ---- images ----------------------------------------------------------------

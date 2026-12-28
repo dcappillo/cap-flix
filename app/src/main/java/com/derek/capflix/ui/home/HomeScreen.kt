@@ -205,6 +205,7 @@ fun HomeScreen(
     play: (Item) -> Unit,
     openMore: (String, Filter) -> Unit,
     openSettings: () -> Unit,
+    openDownloads: (() -> Unit)? = null,
     vm: HomeViewModel = viewModel(),
 ) {
     val state by vm.state.collectAsState()
@@ -222,7 +223,10 @@ fun HomeScreen(
     Box(Modifier.fillMaxSize().background(Night)) {
         when {
             state.loading && state.rows.isEmpty() -> Loading()
-            state.error != null -> ErrorState(state.error!!) { vm.load() }
+            state.error != null -> ErrorState(
+                state.error!!,
+                onOpenDownloads = openDownloads?.takeIf { com.derek.capflix.data.downloads.Downloads.hasCompleted() },
+            ) { vm.load() }
             else -> LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
                 item { state.hero?.let { Billboard(it, openItem, play, vm::toggleFavorite) } ?: Spacer(Modifier.height(110.dp)) }
                 // Genre titles come from the server and can match a fixed row ("My List"): key them apart.
