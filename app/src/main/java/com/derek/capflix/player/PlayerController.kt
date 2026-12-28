@@ -618,9 +618,17 @@ class PlayerController(private val context: Context) {
         released = true
         scope.cancel()
         player.setEventListener(null)   // no late VLC events mutating state after teardown
-        runCatching { player.stop() }
-        runCatching { player.detachViews() }
-        player.release()
-        libVlc.release()
+        runCatching { player.detachViews() }   // views belong to the screen: do this here
+        // Stopping VLC waits for its network reads to finish, which can take
+        // seconds on a slow connection. Doing that on the screen's thread froze
+        // the app ("Cap Flix isn't responding") when leaving the player, so it
+        // happens on a background thread instead.
+        val p = player
+        val vlc = libVlc
+        Thread({
+            runCatching { p.stop() }
+            runCatching { p.release() }
+            runCatching { vlc.release() }
+        }, "vlc-release").start()
     }
 }
