@@ -32,7 +32,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.font.FontWeight
 import com.derek.capflix.CapFlixApp
+import com.derek.capflix.data.downloads.DownloadMath
+import com.derek.capflix.data.downloads.Downloads
 import com.derek.capflix.ui.theme.Bolt
 import com.derek.capflix.ui.theme.Coral
 import com.derek.capflix.ui.theme.Cream
@@ -61,6 +66,9 @@ fun SettingsScreen(onBack: () -> Unit, onSignedOut: () -> Unit) {
     var subs by remember { mutableStateOf(s.subtitleMode) }
     var autoplay by remember { mutableStateOf(s.autoplayNext) }
     var skip by remember { mutableStateOf(s.autoSkipIntro) }
+    var wifiOnly by remember { mutableStateOf(s.wifiOnlyDownloads) }
+    var confirmDeleteAll by remember { mutableStateOf(false) }
+    var storage by remember { mutableStateOf(Downloads.usedBytes() to Downloads.freeBytes()) }
 
     Column(Modifier.fillMaxSize().background(Night).statusBarsPadding().verticalScroll(rememberScrollState())) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(4.dp)) {
@@ -83,6 +91,19 @@ fun SettingsScreen(onBack: () -> Unit, onSignedOut: () -> Unit) {
         Toggle("Play next episode automatically", autoplay) { autoplay = it; s.autoplayNext = it }
         Toggle("Skip intros automatically", skip, "Needs the Intro Skipper plugin on Jellyfin") { skip = it; s.autoSkipIntro = it }
 
+        Section("Downloads")
+        Toggle("Download over Wi-Fi only", wifiOnly, if (wifiOnly) "Downloads wait for Wi-Fi" else "Downloads also use mobile data") {
+            wifiOnly = it; s.wifiOnlyDownloads = it
+            Downloads.resume()   // start anything that was waiting for Wi-Fi
+        }
+        Info("Storage", "${DownloadMath.formatBytes(storage.first)} of downloads · ${DownloadMath.formatBytes(storage.second)} free on this phone")
+        if (storage.first > 0 || Downloads.store.records().isNotEmpty()) {
+            Text(
+                "Delete all downloads", color = Coral, style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.fillMaxWidth().clickable { confirmDeleteAll = true }.padding(horizontal = 20.dp, vertical = 12.dp),
+            )
+        }
+
         Section("")
         Text(
             "Sign out", color = Coral, style = MaterialTheme.typography.titleMedium,
@@ -91,10 +112,24 @@ fun SettingsScreen(onBack: () -> Unit, onSignedOut: () -> Unit) {
             }.padding(horizontal = 20.dp, vertical = 16.dp),
         )
         Spacer(Modifier.height(16.dp))
-        Text("Cap Flix 1.0 · video by VLC (libVLC), library by Jellyfin", color = Muted,
+        Text("Cap Flix 1.1 · video by VLC (libVLC), library by Jellyfin", color = Muted,
             style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 20.dp))
         Spacer(Modifier.height(40.dp))
     }
+
+    if (confirmDeleteAll) AlertDialog(
+        onDismissRequest = { confirmDeleteAll = false }, containerColor = Night,
+        title = { Text("Delete all downloads?") },
+        text = { Text("This removes every downloaded movie and episode from your phone, and cancels any still downloading. They stay on your PC.", color = Cream) },
+        confirmButton = {
+            TextButton(onClick = {
+                Downloads.deleteAll()
+                storage = Downloads.usedBytes() to Downloads.freeBytes()
+                confirmDeleteAll = false
+            }) { Text("Delete all", color = Coral, fontWeight = FontWeight.Bold) }
+        },
+        dismissButton = { TextButton(onClick = { confirmDeleteAll = false }) { Text("Keep", color = Cream) } },
+    )
 }
 
 @Composable

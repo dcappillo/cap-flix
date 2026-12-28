@@ -141,6 +141,31 @@ The default setting is **Auto**. You can change it for all videos in **Settings*
 
 If the original file will not stream, the app falls back to a converted stream.
 
+### Downloads
+
+Download movies and episodes to the phone and watch them with no connection to the PC: on a plane, in the car, or anywhere Tailscale can't reach home.
+
+- **Where:** a **Download** button on every movie page, a download icon on every episode, and **Download season** next to the season picker.
+- **Sizes:** you pick a size each time, and the dialog shows how big each one is and how much room the phone has.
+
+| Size | What you get |
+| --- | --- |
+| Original file | The file on the PC, byte for byte, with every audio and subtitle track. |
+| High (1080p) | About 3.7 GB an hour, converted by your PC at 8 Mbps. |
+| Medium (720p) | About 1.9 GB an hour, at 4 Mbps. |
+| Small (480p) | About 0.8 GB an hour, at 1.5 Mbps. |
+
+A smaller copy is only offered when it saves real space. It keeps one audio track (your language from Settings) and saves text subtitles as separate files. A 4K Dolby Vision file that the phone can't show in the right colors defaults to the 1080p copy, which fixes the colors.
+
+- **One at a time:** downloads queue up and run one after another, so a whole season doesn't start twenty conversions on the PC at once. A notification shows progress.
+- **Picks up where it stopped:** if the connection drops, the PC sleeps or the phone restarts, the download continues from the last piece saved instead of starting over. It keeps trying for a few hours, then shows **Retry**.
+- **Wi-Fi only by default.** Turn off **Download over Wi-Fi only** in Settings to also use mobile data.
+- **Room check:** a download that won't fit (with 1 GB kept free for the phone) isn't started.
+- **Downloads tab:** everything saved, with its size and progress. Tap to play, or delete one title, a whole show, or everything (in Settings). Deleting only removes the copy on the phone.
+- **Offline playback:** a downloaded title always plays from the phone, even when the PC is reachable. With no connection, Cap Flix opens straight to Downloads, keeps your place on the phone, plays the next downloaded episode, and tells Jellyfin where you stopped once it's back online.
+
+Downloads live in the app's own folder, so no storage permission is needed. Uninstalling Cap Flix removes them.
+
 ## Troubleshooting
 
 | What you see | Likely cause | What to do |
@@ -151,12 +176,15 @@ If the original file will not stream, the app falls back to a converted stream.
 | "Jellyfin answered with error (number)." | Jellyfin returned an error other than a sign-in failure. | Open Jellyfin on the PC and check its logs under **Dashboard**. |
 | Purple and green picture in some 4K videos | The file is Dolby Vision Profile 5, which phones without Dolby Vision cannot show correctly in any player. | Cap Flix detects these files and asks the server to convert them. This needs working transcoding, so check step 4 of the Jellyfin setup. |
 | No **Skip Intro** button | The Intro Skipper plugin is missing or has not finished scanning. | Complete step 6 of the Jellyfin setup and wait for the scan. |
+| A download says "Waiting for Wi-Fi" | **Download over Wi-Fi only** is on and the phone is on mobile data. | Connect to Wi-Fi, or turn the setting off in Settings. |
+| A download says "Jellyfin said no" | Your Jellyfin user isn't allowed to play videos that need converting. | In Jellyfin, open **Dashboard > Users**, pick your user, and turn on **Allow video playback that requires transcoding**, or download the original file. |
+| A smaller copy never starts | The PC can't convert videos. | Check step 4 of the Jellyfin setup, or download the original file. |
 
 ## Planned
 
 - A TV app for Google TV and Fire TV, with a remote-friendly interface.
 - Profiles ("Who's watching?").
-- Downloads for offline viewing, thumbnails while scrubbing, and Chromecast.
+- Thumbnails while scrubbing, and Chromecast.
 - A yearly "Wrapped" summary built from Jellyfin's play history.
 
 ## Project layout
@@ -164,10 +192,13 @@ If the original file will not stream, the app falls back to a converted stream.
 ```
 app/src/main/java/com/derek/capflix/
   data/      Jellyfin API client, data models, saved sign-in and settings
+  data/downloads/  Download queue (DownloadWorker), saved list, offline playback helpers
   player/    PlayerController (original or converted playback, tracks, progress reports, next episode),
              PlayerScreen (controls), PlayerActivity (full screen and picture-in-picture)
-  ui/        Screens: home, detail, browse, search, settings, login
+  ui/        Screens: home, detail, browse, search, settings, login, downloads
 ```
+
+Run the download logic's unit tests with `gradlew test` (no phone needed).
 
 ## Credits
 

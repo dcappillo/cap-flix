@@ -39,6 +39,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -70,6 +71,12 @@ import com.derek.capflix.ui.components.Loading
 import com.derek.capflix.ui.components.PosterCard
 import com.derek.capflix.ui.components.ProgressBar
 import com.derek.capflix.ui.components.formatMinutes
+import com.derek.capflix.ui.downloads.DownloadDialog
+import com.derek.capflix.ui.downloads.DownloadIcon
+import com.derek.capflix.ui.downloads.ManageDownloadDialog
+import com.derek.capflix.ui.downloads.downloadLabel
+import com.derek.capflix.ui.downloads.rememberDownloads
+import com.derek.capflix.data.downloads.DownloadRecord
 import com.derek.capflix.ui.components.friendlyError
 import com.derek.capflix.ui.components.remainingLabel
 import com.derek.capflix.ui.theme.Bolt
@@ -193,6 +200,17 @@ private fun DetailBody(s: DetailState, vm: DetailViewModel, openItem: (Item) -> 
     val api = CapFlixApp.api
     val main = s.item!!
     var expanded by remember { mutableStateOf(false) }
+    val downloads by rememberDownloads()
+    // Download dialogs: pick a size for new ones, manage ones already started.
+    var newDownload by remember { mutableStateOf<Pair<String, List<Pair<Item, String?>>>?>(null) }
+    var manage by remember { mutableStateOf<DownloadRecord?>(null) }
+    fun tapDownload(target: Item, msId: String?) {
+        val rec = downloads[target.id]
+        if (rec != null) manage = rec
+        else newDownload = (if (target.isEpisode) "Download ${target.episodeCode}" else "Download ${target.name}") to listOf(target to msId)
+    }
+    newDownload?.let { (t, list) -> DownloadDialog(t, list, onDismiss = { newDownload = null }) }
+    manage?.let { r -> ManageDownloadDialog(downloads[r.itemId] ?: r) { manage = null } }
 
     LazyColumn(Modifier.fillMaxSize()) {
         item {
@@ -284,6 +302,14 @@ private fun DetailBody(s: DetailState, vm: DetailViewModel, openItem: (Item) -> 
                     Action(if (fav) Icons.Filled.Check else Icons.Filled.Add, "My List") { vm.toggleFavorite() }
                     val played = main.userData?.played == true
                     Action(if (played) Icons.Filled.CheckCircle else Icons.Outlined.CheckCircle, if (played) "Watched" else "Mark watched") { vm.togglePlayed(main) }
+                    if (main.isMovie) {
+                        val rec = downloads[main.id]
+                        Column(Modifier.clickable { tapDownload(main, s.version?.id) }, horizontalAlignment = Alignment.CenterHorizontally) {
+                            DownloadIcon(rec, 26.dp)
+                            Spacer(Modifier.height(4.dp))
+                            Text(downloadLabel(rec), style = MaterialTheme.typography.labelSmall, color = Muted)
+                        }
+                    }
                 }
             }
         }
@@ -307,8 +333,17 @@ private fun DetailBody(s: DetailState, vm: DetailViewModel, openItem: (Item) -> 
 
         // Episodes
         if (main.isSeries) {
-            item { SeasonPicker(s, vm) }
-            items(s.episodes, key = { it.id }) { ep -> EpisodeRow(ep, onPlay = { play(ep, null) }, onToggle = { vm.togglePlayed(ep) }) }
+            item {
+                SeasonPicker(s, vm) {
+                    // Whole season: everything not already downloaded or on its way.
+                    val todo = s.episodes.filter { downloads[it.id] == null }
+                    if (todo.isNotEmpty()) newDownload =
+                        "Download ${s.season?.name ?: "season"} (${if (todo.size == 1) "1 episode" else "${todo.size} episodes"})" to todo.map { it to null }
+                }
+            }
+            items(s.episodes, key = { it.id }) { ep ->
+                EpisodeRow(ep, downloads[ep.id], onPlay = { play(ep, null) }, onToggle = { vm.togglePlayed(ep) }, onDownload = { tapDownload(ep, null) })
+            }
             if (s.episodes.isEmpty()) item { Loading(Modifier.fillMaxWidth().height(120.dp)) }
         }
 
@@ -371,24 +406,41 @@ private fun Action(icon: androidx.compose.ui.graphics.vector.ImageVector, label:
 }
 
 @Composable
-private fun SeasonPicker(s: DetailState, vm: DetailViewModel) {
+private fun SeasonPicker(s: DetailState, vm: DetailViewModel, onDownloadSeason: () -> Unit) {
     var menuOpen by remember { mutableStateOf(false) }
-    Box(Modifier.padding(start = 16.dp, top = 24.dp, bottom = 6.dp)) {
-        Row(
-            Modifier.clip(RoundedCornerShape(6.dp)).background(PanelHigh).clickable { menuOpen = true }.padding(horizontal = 14.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(s.season?.name ?: "Episodes", style = MaterialTheme.typography.titleMedium)
-            Icon(Icons.Filled.KeyboardArrowDown, null)
+    val downloads by rememberDownloads()
+    Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.Bottom) {
+        Box(Modifier.weight(1f).padding(start = 16.dp, top = 24.dp, bottom = 6.dp)) {
+            Row(
+                Modifier.clip(RoundedCornerShape(6.dp)).background(PanelHigh).clickable { menuOpen = true }.padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(s.season?.name ?: "Episodes", style = MaterialTheme.typography.titleMedium)
+                Icon(Icons.Filled.KeyboardArrowDown, null)
+            }
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                s.seasons.forEach { season ->
+                    DropdownMenuItem(
+                        text = {
+                            val unplayed = season.userData?.unplayedCount ?: 0
+                            Text(season.name + if (unplayed > 0) "   ·  $unplayed new" else "")
+                        },
+                        onClick = { menuOpen = false; vm.pickSeason(season) },
+                    )
+                }
+            }
         }
-        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-            s.seasons.forEach { season ->
-                DropdownMenuItem(
-                    text = {
-                        val unplayed = season.userData?.unplayedCount ?: 0
-                        Text(season.name + if (unplayed > 0) "   ·  $unplayed new" else "")
-                    },
-                    onClick = { menuOpen = false; vm.pickSeason(season) },
+        if (s.episodes.isNotEmpty()) {
+            val recs = s.episodes.mapNotNull { downloads[it.id] }
+            val left = s.episodes.size - recs.size
+            val allDone = left == 0 && recs.all { it.isDone }
+            TextButton(onClick = onDownloadSeason, enabled = left > 0, modifier = Modifier.padding(bottom = 2.dp)) {
+                // Icon: nothing yet -> download arrow; all saved -> check; otherwise the one in progress.
+                DownloadIcon(if (left > 0) null else recs.firstOrNull { !it.isDone } ?: recs.firstOrNull(), 18.dp, idleTint = Cream)
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    when { allDone -> "Season downloaded"; left == 0 -> "Season queued"; else -> "Download season" },
+                    color = if (left == 0) Muted else Cream, style = MaterialTheme.typography.labelLarge,
                 )
             }
         }
@@ -396,7 +448,7 @@ private fun SeasonPicker(s: DetailState, vm: DetailViewModel) {
 }
 
 @Composable
-private fun EpisodeRow(ep: Item, onPlay: () -> Unit, onToggle: () -> Unit) {
+private fun EpisodeRow(ep: Item, download: DownloadRecord?, onPlay: () -> Unit, onToggle: () -> Unit, onDownload: () -> Unit) {
     val api = CapFlixApp.api
     Column(Modifier.fillMaxWidth().clickable(onClick = onPlay).padding(horizontal = 16.dp, vertical = 9.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -411,6 +463,7 @@ private fun EpisodeRow(ep: Item, onPlay: () -> Unit, onToggle: () -> Unit) {
                 Text("${ep.indexNumber ?: ""}. ${ep.name}", style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(ep.runtimeMinutes?.let { formatMinutes(it) } ?: "", style = MaterialTheme.typography.bodySmall, color = Muted)
             }
+            IconButton(onClick = onDownload) { DownloadIcon(download, 22.dp, idleTint = Muted) }
             IconButton(onClick = onToggle) {
                 if (ep.userData?.played == true) Icon(Icons.Filled.CheckCircle, "Watched", tint = Bolt)
                 else Icon(Icons.Outlined.CheckCircle, "Mark watched", tint = Muted)

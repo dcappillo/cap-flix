@@ -91,6 +91,7 @@ data class UserData(
     @SerialName("Played") val played: Boolean = false,
     @SerialName("IsFavorite") val isFavorite: Boolean = false,
     @SerialName("UnplayedItemCount") val unplayedCount: Int? = null,
+    @SerialName("LastPlayedDate") val lastPlayed: String? = null,
 )
 
 @Serializable

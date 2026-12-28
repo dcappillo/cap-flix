@@ -4,7 +4,6 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
-import android.media.MediaCodecList
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
@@ -20,6 +19,9 @@ import com.derek.capflix.data.MediaSource
 import com.derek.capflix.data.MediaStream
 import com.derek.capflix.data.PlaybackReport
 import com.derek.capflix.data.Segment
+import com.derek.capflix.data.downloads.DownloadMath
+import com.derek.capflix.data.downloads.DownloadRecord
+import com.derek.capflix.data.downloads.Downloads
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -32,6 +34,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.videolan.libvlc.LibVLC
 import org.videolan.libvlc.Media
 import org.videolan.libvlc.MediaPlayer
@@ -128,6 +131,8 @@ class PlayerController(private val context: Context) {
     private var introSkipped = false
     private var layout: VLCVideoLayout? = null
     private var released = false
+    /** Set when this title is downloaded: play the file on the phone, no server needed. */
+    private var local: DownloadRecord? = null
 
     init {
         player.setEventListener { e ->
@@ -166,15 +171,15 @@ class PlayerController(private val context: Context) {
         loadJob?.cancel()
         loadJob = scope.launch {
             try {
-                var it = api.item(itemId)
+                var it = itemFor(itemId)
                 if (it.isSeries) { // "Play" on a show: next up, else the first episode
                     val ep = api.nextUp(1, seriesId = it.id).firstOrNull()
                         ?: api.resume(50).firstOrNull { r -> r.seriesId == itemId }
                         ?: api.episodes(it.id).firstOrNull()
                         ?: throw IllegalStateException("This show has no episodes yet.")
-                    it = api.item(ep.id)
+                    it = itemFor(ep.id)
                 }
-                start(it, mediaSourceId, resumeTicks = it.userData?.positionTicks ?: 0L)
+                start(it, mediaSourceId, resumeTicks = resumeTicks(it))
             } catch (e: CancellationException) {
                 throw e   // superseded by a newer open()/playNext(): not an error
             } catch (e: Exception) {
@@ -184,9 +189,29 @@ class PlayerController(private val context: Context) {
         }
     }
 
+    /**
+     * The title's details. For a download, try the server briefly (for the
+     * latest watch progress) and fall back to what was saved with the file.
+     */
+    private suspend fun itemFor(id: String): Item {
+        val dl = Downloads.completed(id) ?: return api.item(id)
+        return withTimeoutOrNull(4_000) { runCatching { api.item(id) }.getOrNull() } ?: dl.item
+    }
+
+    /** Where to start: Jellyfin's spot, or the phone's own if it was watched here more recently. */
+    private fun resumeTicks(it: Item): Long {
+        val server = it.userData?.positionTicks ?: 0L
+        val dl = Downloads.completed(it.id) ?: return server
+        return DownloadMath.chooseResumeMs(server, DownloadMath.parseIsoMs(it.userData?.lastPlayed),
+            dl.positionMs, dl.positionAt, dl.played) * 10_000
+    }
+
     private suspend fun start(it: Item, mediaSourceId: String?, resumeTicks: Long) {
         item = it
-        val ms = it.mediaSources.firstOrNull { s -> s.id == mediaSourceId } ?: it.mediaSources.firstOrNull()
+        // A different version than the one downloaded (Director's Cut...) still streams.
+        local = Downloads.completed(it.id)?.takeIf { d -> mediaSourceId == null || d.mediaSourceId == mediaSourceId }
+        val ms = local?.let { d -> Downloads.playableSource(d, it) }
+            ?: it.mediaSources.firstOrNull { s -> s.id == mediaSourceId } ?: it.mediaSources.firstOrNull()
             ?: throw IllegalStateException("Jellyfin has no playable file for this title.")
         source = ms
         title = if (it.isEpisode) it.seriesName ?: it.name else it.name
@@ -203,10 +228,12 @@ class PlayerController(private val context: Context) {
         coroutineScope {
             launch {
                 val s = runCatching { api.segments(it.id) }.getOrDefault(emptyList())
+                    .ifEmpty { local?.segments ?: emptyList() }
                 if (item?.id == it.id) segments = s
             }
             if (it.isEpisode) launch {
-                val n = runCatching { api.nextEpisode(it) }.getOrNull()
+                // With no connection, the next episode is the next one downloaded.
+                val n = runCatching { api.nextEpisode(it) }.getOrNull() ?: Downloads.nextEpisode(it)?.item
                 if (item?.id == it.id) next = n
             }
         }
@@ -216,6 +243,7 @@ class PlayerController(private val context: Context) {
     private fun load(startMs: Long) {
         val it = item ?: return
         val ms = source ?: return
+        local?.let { d -> loadLocal(d, ms, startMs); return }
         val dv = needsDolbyVisionFix(ms)
         val cap = effectiveCap()
         val direct = !dv && !forceTranscode && (cap == Long.MAX_VALUE || (ms.bitrate != null && ms.bitrate <= cap))
@@ -254,6 +282,26 @@ class PlayerController(private val context: Context) {
         buffering = true
     }
 
+    /** Play the downloaded file, with its saved subtitle files. */
+    private fun loadLocal(d: DownloadRecord, ms: MediaSource, startMs: Long) {
+        transcoding = false
+        modeNote = "Downloaded · " + d.quality.short
+        val media = Media(libVlc, Uri.fromFile(Downloads.fileFor(d)))
+        media.setHWDecoderEnabled(true, false)
+        media.addOption(":file-caching=1000")
+        if (startMs > 0) media.addOption(":start-time=" + (startMs / 1000.0))
+        if (d.quality.isOriginal && session.audioLanguage.isNotEmpty()) media.addOption(":audio-language=" + session.audioLanguage)
+        player.media = media
+        media.release()
+        // Same order as the subtitle menu: by stream index.
+        val files = d.subs.associateBy { it.index }
+        subStreams(ms).filter { it.isExternal }.forEach { s ->
+            files[s.index]?.let { f -> player.addSlave(IMedia.Slave.Type.Subtitle, Uri.fromFile(Downloads.extraFile(f.file)), false) }
+        }
+        player.play()
+        buffering = true
+    }
+
     private fun effectiveCap(): Long {
         if (quality != 0L) return quality
         val cm = context.getSystemService(ConnectivityManager::class.java)
@@ -263,20 +311,7 @@ class PlayerController(private val context: Context) {
         return if (unmetered) Long.MAX_VALUE else 8_000_000L
     }
 
-    /** Dolby Vision profile 5 has no normal-color layer: without DV support the picture is purple/green. */
-    private fun needsDolbyVisionFix(ms: MediaSource): Boolean {
-        val range = ms.streams.firstOrNull { it.type == "Video" }?.videoRangeType?.uppercase() ?: return false
-        if (range != "DOVI") return false   // DOVIWithHDR10 etc. fall back fine
-        return !deviceHasDolbyVision
-    }
-
-    private val deviceHasDolbyVision: Boolean by lazy {
-        runCatching {
-            MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { info ->
-                !info.isEncoder && info.supportedTypes.any { it.equals("video/dolby-vision", true) }
-            }
-        }.getOrDefault(false)
-    }
+    private fun needsDolbyVisionFix(ms: MediaSource): Boolean = DeviceCaps.needsDolbyVisionFix(ms)
 
     // ---- tracks --------------------------------------------------------------
 
@@ -474,7 +509,7 @@ class PlayerController(private val context: Context) {
             report("stop")
             if (transcoding) api.stopTranscode(playSessionId)
             val full = try {
-                api.item(n.id)
+                itemFor(n.id)
             } catch (e: CancellationException) {
                 throw e   // superseded by a newer open()/playNext(): not an error
             } catch (e: Exception) {
@@ -488,11 +523,15 @@ class PlayerController(private val context: Context) {
         playing = false
         val n = next
         if (n != null && session.autoplayNext && !creditsDismissed) playNext(n)
-        else { report("stop"); finished = true }
+        else { finished = true; report("stop") }
     }
 
     private fun onError() {
         buffering = false
+        if (local != null) {
+            error = "This download couldn't be played. Delete it in Downloads and download it again."
+            return
+        }
         if (!transcoding && !triedFallback) {
             // The original file wouldn't stream: let the server convert it instead.
             triedFallback = true
@@ -512,7 +551,7 @@ class PlayerController(private val context: Context) {
         return PlaybackReport(
             itemId = it.id, mediaSourceId = ms.id, playSessionId = playSessionId,
             positionTicks = timeMs * 10_000, isPaused = !playing,
-            playMethod = if (transcoding) "Transcode" else "DirectStream",
+            playMethod = if (local != null) "DirectPlay" else if (transcoding) "Transcode" else "DirectStream",
             audioStreamIndex = audioOptions.getOrNull(audioSel)?.stream?.index,
             subtitleStreamIndex = subOptions.getOrNull(subSel)?.stream?.index,
         )
@@ -520,12 +559,18 @@ class PlayerController(private val context: Context) {
 
     private fun report(kind: String) {
         val body = reportBody() ?: return
+        val d = local
+        val len = lengthMs
         scope.launch {
             withContext(NonCancellable) {
-                when (kind) {
+                val sent = when (kind) {
                     "start" -> api.reportStart(body)
                     "progress" -> api.reportProgress(body)
                     else -> api.reportStop(body)
+                }
+                // Downloads also keep their spot on the phone, so it survives with no connection.
+                if (d != null && kind != "start") withContext(Dispatchers.IO) {
+                    Downloads.savePosition(d.itemId, body.positionTicks / 10_000, len, sent.isSuccess)
                 }
             }
         }
@@ -557,10 +602,13 @@ class PlayerController(private val context: Context) {
         val body = reportBody()
         val tc = transcoding
         val psid = playSessionId
+        val d = local
+        val len = lengthMs
         val api = this.api   // local copy so the coroutine doesn't hold onto this controller
         // Fire-and-forget on the app-level scope, which outlives this controller.
         CapFlixApp.appScope.launch {
-            body?.let { api.reportStop(it) }
+            val sent = body?.let { api.reportStop(it) }
+            if (d != null && body != null) Downloads.savePosition(d.itemId, body.positionTicks / 10_000, len, sent?.isSuccess == true)
             if (tc) api.stopTranscode(psid)
         }
         runCatching { audioManager?.abandonAudioFocusRequest(focusRequest) }

@@ -10,9 +10,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmarks
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Bookmarks
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Icon
@@ -34,9 +36,11 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.derek.capflix.CapFlixApp
 import com.derek.capflix.data.Item
+import com.derek.capflix.data.downloads.Downloads
 import com.derek.capflix.player.PlayerActivity
 import com.derek.capflix.ui.browse.BrowseScreen
 import com.derek.capflix.ui.detail.DetailScreen
+import com.derek.capflix.ui.downloads.DownloadsScreen
 import com.derek.capflix.ui.home.HomeScreen
 import com.derek.capflix.ui.login.LoginScreen
 import com.derek.capflix.ui.search.SearchScreen
@@ -50,7 +54,13 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { CapFlixTheme { App() } }
+        val open = intent.getStringExtra(EXTRA_OPEN)
+        setContent { CapFlixTheme { App(open) } }
+    }
+
+    companion object {
+        /** "downloads" opens the Downloads tab (from the download notification). */
+        const val EXTRA_OPEN = "open"
     }
 }
 
@@ -58,13 +68,20 @@ private val tabs = listOf(
     Triple("home", "Home", Icons.Outlined.Home to Icons.Filled.Home),
     Triple("search", "Search", Icons.Outlined.Search to Icons.Filled.Search),
     Triple("mylist", "My List", Icons.Outlined.Bookmarks to Icons.Filled.Bookmarks),
+    Triple("downloads", "Downloads", Icons.Outlined.Download to Icons.Filled.Download),
 )
 
 @androidx.compose.runtime.Composable
-private fun App() {
+private fun App(open: String? = null) {
     val nav = rememberNavController()
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    val start = if (CapFlixApp.session.isSignedIn) "home" else "login"
+    // No connection but something downloaded: start on Downloads instead of an error.
+    val start = when {
+        !CapFlixApp.session.isSignedIn -> "login"
+        open == "downloads" -> "downloads"
+        !Downloads.isOnline() && Downloads.hasCompleted() -> "downloads"
+        else -> "home"
+    }
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
 
@@ -94,6 +111,7 @@ private fun App() {
                         play = { play(it) },
                         openMore = { kind, f -> nav.navigate("browse/" + Uri.encode(kind) + "/" + f.types) },
                         openSettings = { nav.navigate("settings") },
+                        openDownloads = { goTab(nav, "downloads") },
                     )
                 }
                 composable("search") {
@@ -120,6 +138,9 @@ private fun App() {
                         play = { item, ms -> play(item, ms) },
                     )
                 }
+                composable("downloads") {
+                    DownloadsScreen(play = { id -> PlayerActivity.start(ctx, id) })
+                }
                 composable("settings") {
                     SettingsScreen(onBack = { nav.popBackStack() }, onSignedOut = {
                         nav.navigate("login") { popUpTo(nav.graph.id) { inclusive = true } }
@@ -130,6 +151,12 @@ private fun App() {
     }
 }
 
+private fun goTab(nav: NavHostController, r: String) = nav.navigate(r) {
+    popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+    launchSingleTop = true
+    restoreState = true
+}
+
 @androidx.compose.runtime.Composable
 private fun BottomBar(nav: NavHostController, route: String?) {
     NavigationBar(containerColor = Night.copy(alpha = .97f)) {
@@ -137,13 +164,7 @@ private fun BottomBar(nav: NavHostController, route: String?) {
             val on = route == r
             NavigationBarItem(
                 selected = on,
-                onClick = {
-                    if (!on) nav.navigate(r) {
-                        popUpTo(nav.graph.findStartDestination().id) { saveState = true }
-                        launchSingleTop = true
-                        restoreState = true
-                    }
-                },
+                onClick = { if (!on) goTab(nav, r) },
                 icon = { Icon(if (on) icons.second else icons.first, label) },
                 label = { Text(label) },
                 colors = NavigationBarItemDefaults.colors(

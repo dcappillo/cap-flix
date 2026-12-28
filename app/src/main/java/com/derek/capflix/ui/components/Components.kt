@@ -207,13 +207,16 @@ fun Loading(modifier: Modifier = Modifier.fillMaxSize()) {
 }
 
 @Composable
-fun ErrorState(message: String, onRetry: () -> Unit) {
+fun ErrorState(message: String, onOpenDownloads: (() -> Unit)? = null, onRetry: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(32.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
         Text("Can't reach your library", style = MaterialTheme.typography.titleLarge)
         Spacer(Modifier.height(8.dp))
         Text(message, color = Muted, textAlign = TextAlign.Center)
         Spacer(Modifier.height(16.dp))
         TextButton(onClick = onRetry) { Text("Try again", color = Bolt, fontWeight = FontWeight.Bold) }
+        if (onOpenDownloads != null) {
+            TextButton(onClick = onOpenDownloads) { Text("Watch your downloads", color = Cream) }
+        }
     }
 }
 
