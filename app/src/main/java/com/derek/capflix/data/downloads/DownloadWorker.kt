@@ -324,18 +324,30 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val master = api.downloadHlsUrl(item.id, ms.id, rec.playSessionId, q.maxWidth, q.videoBitrate, rec.audioStreamIndex)
         val variant = DownloadMath.parseVariantUrl(api.fetchText(master)) ?: throw IOException("The PC sent an empty playlist")
         val mediaUrl = DownloadMath.resolve(master, variant)
-        val pieces = DownloadMath.parseSegments(api.fetchText(mediaUrl)).map { DownloadMath.resolve(mediaUrl, it) }
+        val playlist = api.fetchText(mediaUrl)
+        val pieces = DownloadMath.parseSegments(playlist).map { DownloadMath.resolve(mediaUrl, it) }
+        // fMP4 playlists start with an init piece that says what the video and audio are.
+        val init = DownloadMath.parseInitSegment(playlist)?.let { DownloadMath.resolve(mediaUrl, it) }
         if (pieces.isEmpty()) throw IOException("The PC sent an empty playlist")
 
         val sink = Sink(rec)
         var done = rec.segmentsDone
         var committed = rec.bytes
         // Same pieces as last time? Then keep what's saved, minus any half-written piece.
-        if (rec.segmentsTotal != pieces.size || sink.length() < committed) { done = 0; committed = 0 }
+        if (rec.segmentsTotal != pieces.size || sink.length() < committed || done == 0) { done = 0; committed = 0 }
         store.update(rec.itemId) { it.copy(segmentsDone = done, segmentsTotal = pieces.size, bytes = committed) } ?: throw Cancelled()
 
         var lastSave = 0L
         sink.open(committed).use { out ->
+            if (done == 0 && init != null) {
+                val head = http.newCall(Request.Builder().url(init).build()).execute().use { r ->
+                    if (!r.isSuccessful) throw ApiException(r.code, "HTTP ${r.code}")
+                    r.body?.bytes() ?: throw IOException("Empty piece")
+                }
+                out.write(head)
+                out.flush()
+                committed = head.size.toLong()
+            }
             for (i in done until pieces.size) {
                 currentCoroutineContext().ensureActive()
                 val bytes = http.newCall(Request.Builder().url(pieces[i]).build()).execute().use { r ->

@@ -77,6 +77,27 @@ class DownloadTests {
         assertEquals("http://derek:8096/Videos/a1b2/hls1/main/1.ts?DeviceId=abc-dl&runtimeTicks=60000000&actualSegmentLengthTicks=60000000", segs[1])
     }
 
+    @Test fun neverPicksAnAudioOnlyVariant() {
+        val master = """
+            #EXTM3U
+            #EXT-X-STREAM-INF:BANDWIDTH=192000,CODECS="mp4a.40.2"
+            audio.m3u8?a=1
+            #EXT-X-STREAM-INF:BANDWIDTH=4192000,AVERAGE-BANDWIDTH=9999999,RESOLUTION=1280x534,CODECS="avc1.640028,mp4a.40.2"
+            main.m3u8?v=720
+            #EXT-X-STREAM-INF:BANDWIDTH=2192000,RESOLUTION=854x356,CODECS="avc1.64001f,mp4a.40.2"
+            main.m3u8?v=480
+        """.trimIndent()
+        assertEquals("main.m3u8?v=720", DownloadMath.parseVariantUrl(master))
+        assertEquals("only.m3u8", DownloadMath.parseVariantUrl("#EXTM3U\nonly.m3u8"))
+    }
+
+    @Test fun findsTheFmp4InitPiece() {
+        val media = "#EXTM3U\n#EXT-X-MAP:URI=\"hls1/main/-1.mp4?x=1\"\n#EXTINF:6.0,\nhls1/main/0.mp4?x=1\n#EXT-X-ENDLIST"
+        assertEquals("hls1/main/-1.mp4?x=1", DownloadMath.parseInitSegment(media))
+        assertEquals(listOf("hls1/main/0.mp4?x=1"), DownloadMath.parseSegments(media))
+        assertNull(DownloadMath.parseInitSegment("#EXTM3U\n#EXTINF:6.0,\n0.ts"))
+    }
+
     @Test fun resolvesOddAddresses() {
         assertEquals("http://derek:8096/Videos/a/hls1/main/0.ts?x=a|b", DownloadMath.resolve("http://derek:8096/Videos/a/main.m3u8?y=1", "hls1/main/0.ts?x=a|b"))
         assertEquals("http://derek:8096/x/0.ts?x=a|b", DownloadMath.resolve("http://derek:8096/Videos/a/main.m3u8?y=1", "/x/0.ts?x=a|b"))

@@ -241,7 +241,7 @@ class Jellyfin(private val session: Session) {
 
     /**
      * A smaller copy for downloading: Jellyfin converts to HLS on the RTX card
-     * and the phone saves the pieces one after another into one file. One audio
+     * and the phone saves the pieces one after another into one file. H.264 video, one audio
      * track (the one you picked), stereo AAC, no subtitles burned in (text
      * subtitles are saved as separate files).
      */
@@ -254,7 +254,9 @@ class Jellyfin(private val session: Session) {
         "DeviceId" to downloadDeviceId,
         "PlaySessionId" to playSessionId,
         "ApiKey" to session.token,
-        "VideoCodec" to "hevc,h264",
+        // H.264 in MPEG-TS: plays in every player and joins cleanly piece by piece.
+        // (HEVC makes Jellyfin switch to fMP4 pieces, which need an init piece.)
+        "VideoCodec" to "h264",
         "AudioCodec" to "aac",
         "TranscodingMaxAudioChannels" to 2,
         "MaxStreamingBitrate" to videoBitrate + 192_000L,

@@ -64,9 +64,27 @@ object DownloadMath {
         return out
     }
 
-    /** The playlist a master.m3u8 points to (its first non-comment line). */
-    fun parseVariantUrl(master: String): String? =
-        master.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() && !it.startsWith("#") }
+    /**
+     * The playlist to download from a master.m3u8: the best variant that has
+     * a picture (a RESOLUTION), never an audio-only one if a video one exists.
+     */
+    fun parseVariantUrl(master: String): String? {
+        val lines = master.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        val variants = mutableListOf<Pair<String, String>>()   // attributes to address
+        for ((i, line) in lines.withIndex()) {
+            if (!line.startsWith("#EXT-X-STREAM-INF:")) continue
+            lines.drop(i + 1).firstOrNull { !it.startsWith("#") }?.let { variants += line to it }
+        }
+        if (variants.isEmpty()) return lines.firstOrNull { !it.startsWith("#") }
+        fun bandwidth(a: String) = Regex("(?<![-A-Z])BANDWIDTH=(\\d+)").find(a)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+        val withVideo = variants.filter { (a, _) -> a.contains("RESOLUTION=") || Regex("CODECS=\"[^\"]*(avc1|hvc1|hev1)").containsMatchIn(a) }
+        return (withVideo.ifEmpty { variants }).maxByOrNull { bandwidth(it.first) }?.second
+    }
+
+    /** The init piece (#EXT-X-MAP) that fMP4 playlists put before the first segment, if any. */
+    fun parseInitSegment(media: String): String? =
+        media.lineSequence().map { it.trim() }.firstOrNull { it.startsWith("#EXT-X-MAP:") }
+            ?.let { Regex("URI=\"([^\"]+)\"").find(it)?.groupValues?.get(1) }
 
     /** Every segment address in a media playlist, in order. */
     fun parseSegments(media: String): List<String> =
