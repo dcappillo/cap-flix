@@ -24,8 +24,11 @@ data class DownloadRecord(
     val quality: DownloadQuality = DownloadQuality.Original,
     /** Smaller copies keep one audio track: this one. */
     val audioStreamIndex: Int? = null,
-    /** File name in the downloads folder. */
+    /** File name in the app's own downloads folder (also the stem for subtitles and posters). */
     val file: String,
+    /** The video in the phone's Movies folder (Android 11+): its MediaStore address and path. */
+    val publicUri: String? = null,
+    val publicPath: String? = null,
     val expectedBytes: Long? = null,
     val bytes: Long = 0,
     val segmentsDone: Int = 0,

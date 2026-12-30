@@ -3,6 +3,7 @@ package com.derek.capflix.data.downloads
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.Uri
 import android.os.Environment
 import android.os.StatFs
 import com.derek.capflix.CapFlixApp
@@ -29,13 +30,15 @@ object Downloads {
     }
 
     /**
-     * Videos live in the app's own folder on the phone's storage. No storage
-     * permission is needed, and Android removes them if Cap Flix is uninstalled.
+     * Subtitles, posters and in-progress downloads on phones older than
+     * Android 11 live in the app's own folder. Finished videos on Android 11+
+     * go to the phone's Movies folder (see [PublicMovies]).
      */
     val dir: File
         get() = (app.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: app.filesDir).resolve("downloads").apply { mkdirs() }
 
-    fun fileFor(r: DownloadRecord) = File(dir, r.file)
+    /** The finished video: in Movies if it was saved there, else in the app's folder. */
+    fun fileFor(r: DownloadRecord): File = r.publicPath?.let { File(it) } ?: File(dir, r.file)
     fun partFor(r: DownloadRecord) = File(dir, r.file + ".part")
     fun extraFile(name: String) = File(dir, name)
 
@@ -50,7 +53,11 @@ object Downloads {
     fun freeBytes(): Long = runCatching { StatFs(dir.path).availableBytes }.getOrDefault(0L)
 
     fun usedBytes(): Long = store.records().sumOf { r ->
-        if (r.isDone) fileFor(r).length() else partFor(r).length()
+        when {
+            r.isDone -> fileFor(r).length()
+            r.publicUri != null -> PublicMovies.length(app, Uri.parse(r.publicUri)).coerceAtLeast(0)
+            else -> partFor(r).length()
+        }
     }
 
     /** Space the queue still needs on top of what's already on the phone. */
@@ -173,7 +180,8 @@ object Downloads {
     }
 
     fun deleteFiles(r: DownloadRecord) {
-        fileFor(r).delete()
+        r.publicUri?.let { PublicMovies.delete(app, Uri.parse(it)) }
+        File(dir, r.file).delete()
         partFor(r).delete()
         r.subs.forEach { extraFile(it.file).delete() }
         r.poster?.let { extraFile(it).delete() }

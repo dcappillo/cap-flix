@@ -15,11 +15,21 @@ android {
         applicationId = "com.derek.capflix"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "1.1.0"
+        versionCode = 4
+        versionName = "1.1.1"
         // VLC ships native code for every phone type; keep only modern 64-bit
         // phones so the APK stays small.
         ndk { abiFilters += listOf("arm64-v8a") }
+    }
+
+    // One fixed debug key (signing/), so every test build installs over the last one.
+    signingConfigs {
+        getByName("debug") {
+            storeFile = rootProject.file("signing/debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
     }
 
     buildTypes {

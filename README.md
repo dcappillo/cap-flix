@@ -164,7 +164,7 @@ A smaller copy is only offered when it saves real space. It keeps one audio trac
 - **Downloads tab:** everything saved, with its size and progress. Tap to play, or delete one title, a whole show, or everything (in Settings). Deleting only removes the copy on the phone.
 - **Offline playback:** a downloaded title always plays from the phone, even when the PC is reachable. With no connection, Cap Flix opens straight to Downloads, keeps your place on the phone, plays the next downloaded episode, and tells Jellyfin where you stopped once it's back online.
 
-Downloads live in the app's own folder, so no storage permission is needed. Uninstalling Cap Flix removes them.
+Finished downloads go in the phone's **Movies > Cap Flix** folder, with a folder for each show and readable names like `Heat (1995).mkv` and `The Office S02E05 - Halloween.ts`. File apps and other video players can see them, and they stay if Cap Flix is uninstalled. No storage permission is needed (Android 11 and newer; older phones keep downloads in the app's own folder). Subtitle files saved for smaller copies stay inside Cap Flix, so other players show those copies without subtitles. Smaller copies are `.ts` files, which VLC plays; some gallery apps don't.
 
 ## Troubleshooting
 

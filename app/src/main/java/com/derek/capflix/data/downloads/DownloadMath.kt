@@ -114,6 +114,21 @@ object DownloadMath {
     fun safeName(s: String, max: Int = 80): String =
         s.replace(Regex("[^A-Za-z0-9 ._()&'-]"), " ").replace(Regex("\\s+"), " ").trim().take(max).ifBlank { "video" }
 
+    /**
+     * Names people can read in a file app: "Heat (1995).mkv" and
+     * "The Office S02E05 - Halloween.mkv".
+     */
+    fun publicName(isEpisode: Boolean, name: String, year: Int?, seriesName: String?, season: Int?, episode: Int?, ext: String): String {
+        val base = if (isEpisode) {
+            val code = buildString {
+                season?.let { append("S").append(String.format(Locale.US, "%02d", it)) }
+                episode?.let { append("E").append(String.format(Locale.US, "%02d", it)) }
+            }
+            listOf(seriesName ?: "Show", code).filter { it.isNotBlank() }.joinToString(" ") + " - " + name
+        } else name + (year?.let { " ($it)" } ?: "")
+        return safeName(base, 120) + "." + ext
+    }
+
     /** Jellyfin lists mp4 as "mov,mp4,m4a,3gp,3g2,mj2": pick a normal file extension. */
     fun extensionFor(container: String?): String {
         val c = (container ?: "").lowercase()

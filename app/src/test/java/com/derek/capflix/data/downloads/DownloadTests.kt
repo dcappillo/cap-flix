@@ -110,6 +110,13 @@ class DownloadTests {
         assertEquals("AC DC Live", DownloadMath.safeName("AC/DC: Live"))
     }
 
+    @Test fun namesFilesForTheMoviesFolder() {
+        assertEquals("Heat (1995).mkv", DownloadMath.publicName(false, "Heat", 1995, null, null, null, "mkv"))
+        assertEquals("The Office S02E05 - Halloween.ts", DownloadMath.publicName(true, "Halloween", 2005, "The Office", 2, 5, "ts"))
+        assertEquals("Mr. Robot S01E01 - eps1.0_hellofriend.mov.mp4",
+            DownloadMath.publicName(true, "eps1.0_hellofriend.mov", null, "Mr. Robot", 1, 1, "mp4"))
+    }
+
     @Test fun storeSurvivesARestart() {
         val dir = Files.createTempDirectory("cf").toFile()
         val f = File(dir, "downloads.json")

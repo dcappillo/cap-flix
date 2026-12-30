@@ -6,6 +6,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -32,6 +33,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.RandomAccessFile
@@ -140,17 +142,30 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             var rec = store.update(id) { it.copy(item = item, mediaSourceId = ms.id) } ?: throw Cancelled()
 
             rec = saveExtras(rec, item, ms)
+            rec = prepareTarget(rec)
 
             if (rec.quality.isOriginal) downloadOriginal(rec, item, ms) else downloadCopy(rec, item, ms)
 
             rec = store[id] ?: throw Cancelled()
-            val part = Downloads.partFor(rec)
-            val dest = Downloads.fileFor(rec)
-            dest.delete()
-            if (!part.renameTo(dest)) return Outcome.Fail("Couldn't save the file on the phone.")
-            store.update(id) {
-                it.copy(status = DownloadStatus.Done, error = null, bytes = dest.length(), expectedBytes = dest.length(),
-                    completedAt = System.currentTimeMillis())
+            val now = System.currentTimeMillis()
+            val publicUri = rec.publicUri
+            if (publicUri != null) {
+                // Show it in the Movies folder and remember its path for the player.
+                val uri = Uri.parse(publicUri)
+                val path = PublicMovies.publish(applicationContext, uri, rec.item)
+                    ?: return Outcome.Fail("Couldn't save the file in your Movies folder.")
+                val size = File(path).length().takeIf { it > 0 } ?: PublicMovies.length(applicationContext, uri)
+                store.update(id) {
+                    it.copy(status = DownloadStatus.Done, error = null, publicPath = path, bytes = size, expectedBytes = size, completedAt = now)
+                }
+            } else {
+                val part = Downloads.partFor(rec)
+                val dest = Downloads.fileFor(rec)
+                dest.delete()
+                if (!part.renameTo(dest)) return Outcome.Fail("Couldn't save the file on the phone.")
+                store.update(id) {
+                    it.copy(status = DownloadStatus.Done, error = null, bytes = dest.length(), expectedBytes = dest.length(), completedAt = now)
+                }
             }
             if (!rec.quality.isOriginal) api.stopTranscode(rec.playSessionId, api.downloadDeviceId)
             return Outcome.Done
@@ -180,6 +195,39 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         } catch (e: Exception) {
             store.flush()
             return Outcome.Fail("Something went wrong: ${e.message ?: e.javaClass.simpleName}")
+        }
+    }
+
+    /**
+     * Where the video goes. On Android 11+ that's a new, hidden entry in the
+     * phone's Movies folder, which shows up once it's finished. A download an
+     * older version started in the app's own folder finishes there.
+     */
+    private fun prepareTarget(rec: DownloadRecord): DownloadRecord {
+        if (!PublicMovies.supported) return rec
+        val old = rec.publicUri?.let { Uri.parse(it) }
+        if (old != null && PublicMovies.length(applicationContext, old) >= 0) return rec   // still there: resume into it
+        if (old == null && Downloads.partFor(rec).length() > 0) return rec
+        val ext = rec.file.substringAfterLast('.', "mkv")
+        val uri = PublicMovies.create(applicationContext, rec.item, ext)
+        // Starting fresh (a file deleted mid-download starts over; if Android won't create one, use the app's folder).
+        return store.update(rec.itemId) {
+            it.copy(publicUri = uri?.toString(), bytes = if (old != null) 0 else it.bytes, segmentsDone = if (old != null) 0 else it.segmentsDone)
+        } ?: run {
+            uri?.let { PublicMovies.delete(applicationContext, it) }
+            throw Cancelled()
+        }
+    }
+
+    /** Where the bytes go: the entry in Movies, or the .part file in the app's folder. */
+    private inner class Sink(rec: DownloadRecord) {
+        private val uri = rec.publicUri?.let { Uri.parse(it) }
+        private val part = Downloads.partFor(rec)
+        fun length(): Long = if (uri != null) PublicMovies.length(applicationContext, uri).coerceAtLeast(0) else part.length()
+        /** Cut back to [keep] bytes and open for adding to the end. */
+        fun open(keep: Long): FileOutputStream = if (uri != null) PublicMovies.openAt(applicationContext, uri, keep) else {
+            RandomAccessFile(part, "rw").use { it.setLength(keep) }
+            FileOutputStream(part, true)
         }
     }
 
@@ -221,8 +269,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     // ---- the original file ------------------------------------------------------
 
     private suspend fun downloadOriginal(rec: DownloadRecord, item: Item, ms: MediaSource) {
-        val part = Downloads.partFor(rec)
-        var have = part.length()
+        val sink = Sink(rec)
+        var have = sink.length()
         val expected = ms.size?.takeIf { it > 0 } ?: rec.expectedBytes
         if (expected != null && have == expected) return   // finished last time, just not renamed
 
@@ -232,7 +280,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         http.newCall(req).execute().use { r ->
             if (r.code == 416) {   // the server says we already have it all (or the file changed)
                 if (expected != null && have >= expected) return
-                part.delete()
+                sink.open(0).close()
                 throw IOException("Restarting download")
             }
             if (!r.isSuccessful) throw ApiException(r.code, "HTTP ${r.code}")
@@ -244,7 +292,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
 
             val body = r.body ?: throw IOException("Empty response")
             body.byteStream().use { input ->
-                FileOutputStream(part, resumed).use { out ->
+                sink.open(if (resumed) have else 0).use { out ->
                     val buf = ByteArray(256 * 1024)
                     var lastUi = 0L
                     var lastSave = 0L
@@ -279,16 +327,15 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val pieces = DownloadMath.parseSegments(api.fetchText(mediaUrl)).map { DownloadMath.resolve(mediaUrl, it) }
         if (pieces.isEmpty()) throw IOException("The PC sent an empty playlist")
 
-        val part = Downloads.partFor(rec)
+        val sink = Sink(rec)
         var done = rec.segmentsDone
         var committed = rec.bytes
         // Same pieces as last time? Then keep what's saved, minus any half-written piece.
-        if (rec.segmentsTotal != pieces.size || part.length() < committed) { done = 0; committed = 0 }
-        RandomAccessFile(part, "rw").use { it.setLength(committed) }
+        if (rec.segmentsTotal != pieces.size || sink.length() < committed) { done = 0; committed = 0 }
         store.update(rec.itemId) { it.copy(segmentsDone = done, segmentsTotal = pieces.size, bytes = committed) } ?: throw Cancelled()
 
         var lastSave = 0L
-        FileOutputStream(part, true).use { out ->
+        sink.open(committed).use { out ->
             for (i in done until pieces.size) {
                 currentCoroutineContext().ensureActive()
                 val bytes = http.newCall(Request.Builder().url(pieces[i]).build()).execute().use { r ->
